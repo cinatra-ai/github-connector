@@ -60,7 +60,8 @@
       "capabilities"
     ],
     "dependencies": [],
-    "consumes": []
+    "consumes": [],
+    "mcpPrimitivePrefixes": ["github_"]
   },
   "scripts": {
     "lint": "eslint . --no-inline-config"
