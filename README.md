@@ -20,4 +20,5 @@ Connect a GitHub repository to Cinatra so your agents and workflows can read fro
 - Authorise Cinatra to act on your GitHub account via OAuth
 - Browse and select the active repository from all repositories the connected account can access
 - Expose the selected repository to any agent or workflow via the `@cinatra-ai/host:github-connection` host service
+- Open a repository client for Cinatra's skill store and repository install (`openRepositoryClient`): reads refs, tags, commits, trees and blobs, and pushes the skill store, through this connector's connection
 - Persist OAuth credentials and repository selection; re-activation re-binds fresh resolvers automatically
