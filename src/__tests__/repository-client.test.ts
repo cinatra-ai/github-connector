@@ -1,0 +1,215 @@
+// The connector-owned repository client: `openRepositoryClient` on the
+// registered `@cinatra-ai/host:github-connection` provider, and the REST calls
+// core's skill store and repository install make on it.
+//
+// Pinned here:
+//   - the registered provider offers `openRepositoryClient`.
+//   - the token is minted through the connector's own connection (saved
+//     connection first, stored personal-access-token fallback second), sent
+//     only as the Authorization header, and never part of the returned object.
+//   - each REST member sends the request GitHub's route expects and answers
+//     `{ status, data }`.
+//   - a failed request rejects with an Error whose `status` is the HTTP status
+//     as a number (core falls through a resolution ladder only on 404).
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { register } from "../register";
+import { _resetGitHubDepsForTests } from "../deps";
+import { createGitHubConnectionClient } from "../lib/github-connection-client";
+import { createRepositoryClient, RepositoryRequestError } from "../lib/repository-client";
+
+type ProviderRecord = { packageName: string; impl: unknown };
+
+const SAVED_CONNECTION = {
+  connectorKey: "github",
+  connectionId: "conn-1",
+  providerConfigKey: "cinatra-github",
+  connectedAt: "2026-01-01T00:00:00.000Z",
+  displayName: "Octo Cat",
+};
+
+function makeHost(options: { stored?: Record<string, unknown>; nangoToken?: string | null } = {}) {
+  const rows = new Map<string, unknown>(Object.entries({ github_oauth: options.stored ?? {} }));
+  const nangoToken = options.nangoToken === undefined ? "nango-token" : options.nangoToken;
+  const impls: Record<string, unknown> = {
+    "@cinatra-ai/host:connector-config": {
+      read: <T,>(id: string, fallback: T): T => (rows.has(id) ? (rows.get(id) as T) : fallback),
+      write: (id: string, value: unknown) => rows.set(id, value),
+    },
+    "nango-system": {
+      isNangoConfigured: () => true,
+      getNangoOAuthCallbackUrl: () => "https://nango.example/oauth/callback",
+      listSavedNangoConnections: vi.fn(() => [SAVED_CONNECTION]),
+      getPrimarySavedNangoConnection: vi.fn(() => SAVED_CONNECTION),
+      getNangoConnection: vi.fn(async () => ({
+        credentials: nangoToken ? { type: "OAUTH2", access_token: nangoToken } : {},
+      })),
+      getNangoOAuth2IntegrationCredentials: async () => ({ clientId: "c", clientSecret: "s" }),
+      providerConfigKeys: { github: "cinatra-github" },
+    },
+  };
+  const registered = new Map<string, ProviderRecord[]>();
+  const ctx = {
+    capabilities: {
+      registerProvider: (capability: string, provider: ProviderRecord) => {
+        registered.set(capability, [...(registered.get(capability) ?? []), provider]);
+      },
+      resolveProviders: (capability: string) =>
+        impls[capability] !== undefined ? [{ packageName: "@cinatra-ai/host", impl: impls[capability] }] : [],
+    },
+  } as never;
+  return { ctx, registered, impls };
+}
+
+type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
+
+function mockFetch(respond: (call: Call) => { status: number; body: unknown }) {
+  const calls: Call[] = [];
+  globalThis.fetch = vi.fn(async (url: string, init: RequestInit = {}) => {
+    const call: Call = {
+      url,
+      method: init.method ?? "GET",
+      headers: (init.headers ?? {}) as Record<string, string>,
+      body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+    };
+    calls.push(call);
+    const { status, body } = respond(call);
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body,
+    } as Response;
+  }) as never;
+  return calls;
+}
+
+const realFetch = globalThis.fetch;
+
+beforeEach(() => {
+  _resetGitHubDepsForTests();
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+describe("openRepositoryClient on the registered provider", () => {
+  it("the registered provider offers openRepositoryClient", () => {
+    const { ctx, registered } = makeHost();
+    register(ctx);
+    const impl = registered.get("@cinatra-ai/host:github-connection")?.[0].impl as Record<string, unknown>;
+    expect(typeof impl.openRepositoryClient).toBe("function");
+  });
+
+  it("mints through the saved connection, returns the stored repository, and never returns the token", async () => {
+    const { ctx, registered } = makeHost({ stored: { selectedRepositoryFullName: "octo/skills" } });
+    register(ctx);
+    const impl = registered.get("@cinatra-ai/host:github-connection")?.[0].impl as {
+      openRepositoryClient(input?: { connectionId?: string }): Promise<Record<string, unknown>>;
+    };
+    const opened = await impl.openRepositoryClient({ connectionId: "conn-1" });
+
+    expect(opened.connection).toEqual(SAVED_CONNECTION);
+    expect(opened.repository).toEqual({ owner: "octo", repo: "skills" });
+    expect(JSON.stringify(opened)).not.toContain("nango-token");
+
+    const calls = mockFetch(() => ({ status: 200, body: { default_branch: "main" } }));
+    const client = opened.client as ReturnType<typeof createRepositoryClient>;
+    await client.rest.repos.get({ owner: "octo", repo: "skills" });
+    expect(calls[0].headers.Authorization).toBe("Bearer nango-token");
+  });
+
+  it("falls back to the stored personal-access-token, and answers a null repository when none is stored", async () => {
+    const { ctx } = makeHost({ stored: { personalAccessToken: "pat-token" }, nangoToken: null });
+    const opened = await createGitHubConnectionClient(ctx).openRepositoryClient();
+    expect(opened.repository).toBeNull();
+
+    const calls = mockFetch(() => ({ status: 200, body: { default_branch: "main" } }));
+    await opened.client.rest.repos.get({ owner: "octo", repo: "skills" });
+    expect(calls[0].headers.Authorization).toBe("Bearer pat-token");
+  });
+
+  it("rejects when there is neither a connection token nor a stored token", async () => {
+    const { ctx, impls } = makeHost({ nangoToken: null });
+    (impls["nango-system"] as { getPrimarySavedNangoConnection: () => null }).getPrimarySavedNangoConnection =
+      () => null;
+    await expect(createGitHubConnectionClient(ctx).openRepositoryClient()).rejects.toThrow(
+      "GitHub is not connected.",
+    );
+  });
+});
+
+describe("the repository client's REST members", () => {
+  const BASE = "https://api.github.com/repos/octo/skills";
+  const R = { owner: "octo", repo: "skills" };
+
+  it("sends each read to GitHub's route and answers { status, data }", async () => {
+    const calls = mockFetch(() => ({ status: 200, body: { ok: true } }));
+    const client = createRepositoryClient("t");
+
+    await expect(client.rest.repos.get(R)).resolves.toEqual({ status: 200, data: { ok: true } });
+    await client.rest.repos.getBranch({ ...R, branch: "release/1.x" });
+    await client.rest.git.getRef({ ...R, ref: "tags/stable" });
+    await client.rest.git.getTag({ ...R, tag_sha: "abc" });
+    await client.rest.git.getCommit({ ...R, commit_sha: "def" });
+    await client.rest.git.getTree({ ...R, tree_sha: "123", recursive: "true" });
+    await client.rest.git.getBlob({ ...R, file_sha: "456" });
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      `GET ${BASE}`,
+      `GET ${BASE}/branches/release%2F1.x`,
+      `GET ${BASE}/git/ref/tags/stable`,
+      `GET ${BASE}/git/tags/abc`,
+      `GET ${BASE}/git/commits/def`,
+      `GET ${BASE}/git/trees/123?recursive=true`,
+      `GET ${BASE}/git/blobs/456`,
+    ]);
+    for (const call of calls) {
+      expect(call.headers.Accept).toBe("application/vnd.github+json");
+      expect(call.headers["X-GitHub-Api-Version"]).toBe("2022-11-28");
+      expect(call.body).toBeUndefined();
+    }
+  });
+
+  it("sends the skill-store push writes with their bodies", async () => {
+    const calls = mockFetch(() => ({ status: 201, body: { sha: "new" } }));
+    const client = createRepositoryClient("t");
+
+    await client.rest.git.createBlob({ ...R, content: "aGk=", encoding: "base64" });
+    await client.rest.git.createTree({
+      ...R,
+      tree: [{ path: "a.md", mode: "100644", type: "blob", sha: "b1" }],
+      base_tree: "t0",
+    });
+    await client.rest.git.createCommit({ ...R, message: "m", tree: "t1", parents: ["p0"] });
+    await client.rest.git.updateRef({ ...R, ref: "heads/main", sha: "c1", force: false });
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      `POST ${BASE}/git/blobs`,
+      `POST ${BASE}/git/trees`,
+      `POST ${BASE}/git/commits`,
+      `PATCH ${BASE}/git/refs/heads/main`,
+    ]);
+    expect(calls.map((c) => c.body)).toEqual([
+      { content: "aGk=", encoding: "base64" },
+      { tree: [{ path: "a.md", mode: "100644", type: "blob", sha: "b1" }], base_tree: "t0" },
+      { message: "m", tree: "t1", parents: ["p0"] },
+      { sha: "c1", force: false },
+    ]);
+    expect(calls[0].headers["Content-Type"]).toBe("application/json");
+  });
+
+  it("rejects a failed request with the HTTP status as a number and GitHub's message", async () => {
+    mockFetch(() => ({ status: 404, body: { message: "Not Found" } }));
+    const client = createRepositoryClient("t");
+    const failure = await client.rest.git.getRef({ ...R, ref: "tags/none" }).catch((err: unknown) => err);
+    expect(failure).toBeInstanceOf(RepositoryRequestError);
+    expect((failure as RepositoryRequestError).status).toBe(404);
+    expect((failure as Error).message).toBe("Not Found");
+
+    mockFetch(() => ({ status: 401, body: null }));
+    const denied = await client.rest.repos.get(R).catch((err: unknown) => err);
+    expect((denied as RepositoryRequestError).status).toBe(401);
+  });
+});

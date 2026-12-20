@@ -45,6 +45,7 @@ import type {
   SavedNangoConnection,
 } from "@cinatra-ai/sdk-extensions";
 import { fetchWithTimeout } from "./fetch-with-timeout";
+import { createRepositoryClient, type RepositoryClient } from "./repository-client";
 
 const PACKAGE_NAME = "@cinatra-ai/github-connector";
 
@@ -200,6 +201,18 @@ export type GitHubConnectionClient = {
    * re-entering them; the connector "stops working until you connect it again"
    * (spec §II disconnect copy). */
   disconnect(input?: { connectionId?: string }): Promise<void>;
+  /** Open a REST client for repository reads and the skill-store push, built
+   * here over this connector's own connection and credentials (see
+   * `./repository-client`). The token is minted once, through the same road
+   * as `getAccessToken`, and never leaves the client. `repository` is the
+   * stored repository selection, or null when none is stored. */
+  openRepositoryClient(input?: { connectionId?: string }): Promise<GitHubRepositoryClientResult>;
+};
+
+export type GitHubRepositoryClientResult = {
+  client: RepositoryClient;
+  connection: SavedNangoConnection | null;
+  repository: { owner: string; repo: string } | null;
 };
 
 /** Build the connector-owned GitHub connection client. Construction does NO
@@ -632,6 +645,20 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
     });
   }
 
+  async function openRepositoryClient(input?: {
+    connectionId?: string;
+  }): Promise<GitHubRepositoryClientResult> {
+    const { accessToken, connection } = await getAccessToken(input);
+    const settings = await getOAuthSettings();
+    const selected = parseSelectedRepository(settings.selectedRepositoryFullName);
+
+    return {
+      client: createRepositoryClient(accessToken),
+      connection,
+      repository: selected ? { owner: selected.owner, repo: selected.repo } : null,
+    };
+  }
+
   return {
     getStatus,
     getOAuthSettings,
@@ -642,5 +669,6 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
     getAccessTokenForAuthorizedConnection,
     savePersonalAccessToken,
     disconnect,
+    openRepositoryClient,
   };
 }

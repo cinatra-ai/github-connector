@@ -140,6 +140,10 @@ export function register(ctx: ExtensionHostContext): void {
       // record + clear the repository binding). Reached only through the
       // settings page's manage-gated "use server" action.
       disconnect: (input?: { connectionId?: string }) => client.disconnect(input),
+      // The repository REST client for core's skill store and repository
+      // install, built here over this connector's connection and credentials.
+      // The token stays inside the client.
+      openRepositoryClient: (input?: { connectionId?: string }) => client.openRepositoryClient(input),
     },
   });
 }
