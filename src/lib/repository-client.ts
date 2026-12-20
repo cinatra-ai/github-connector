@@ -16,10 +16,13 @@
 // number, because core tells a missing ref (404) from every other failure by
 // that field.
 //
-// The access token is minted ONCE when the client is opened, through the same
-// actor-less road core uses today (`getAccessToken`: the saved connection
-// first, the stored personal-access-token fallback second). The token stays
-// inside this module: the returned object never carries it.
+// A 2xx answer whose body cannot be read in full (a timeout during the read,
+// a truncated or malformed body) rejects; it never resolves as empty data.
+// Only a 204, which carries no body, answers `data: null`.
+//
+// The access token is minted ONCE when the client is opened (see
+// `openRepositoryClient`). The token stays inside this module: the returned
+// object never carries it.
 
 import { fetchWithTimeout } from "./fetch-with-timeout";
 
@@ -140,13 +143,31 @@ export function createRepositoryClient(accessToken: string): RepositoryClient {
       cache: "no-store",
     });
 
-    const payload = await response.json().catch(() => null);
     if (!response.ok) {
+      // The error body only supplies the message; an unreadable one falls
+      // back to the status line, and the request rejects either way.
+      const payload: unknown = await response.json().catch(() => null);
       const message =
         payload && typeof payload === "object" && "message" in payload && typeof payload.message === "string"
           ? payload.message
           : `GitHub API request failed with status ${response.status}.`;
       throw new RepositoryRequestError(message, response.status);
+    }
+
+    // A read failure (timeout, abort, network) propagates as it is.
+    const text = await response.text();
+    if (response.status === 204) {
+      return { status: response.status, data: null as T };
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch (err) {
+      throw new Error(
+        `GitHub API answered ${method} ${pathnameWithQuery} with status ${response.status} ` +
+          `but the body is not complete JSON.`,
+        { cause: err },
+      );
     }
 
     return { status: response.status, data: payload as T };

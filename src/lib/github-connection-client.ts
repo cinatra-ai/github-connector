@@ -203,8 +203,10 @@ export type GitHubConnectionClient = {
   disconnect(input?: { connectionId?: string }): Promise<void>;
   /** Open a REST client for repository reads and the skill-store push, built
    * here over this connector's own connection and credentials (see
-   * `./repository-client`). The token is minted once, through the same road
-   * as `getAccessToken`, and never leaves the client. `repository` is the
+   * `./repository-client`). The token is minted once and never leaves the
+   * client. A named `connectionId` uses only that connection's credential and
+   * fails hard when it is unusable; without one, the primary connection and
+   * then the stored token are used, as in `getAccessToken`. `repository` is the
    * stored repository selection, or null when none is stored. */
   openRepositoryClient(input?: { connectionId?: string }): Promise<GitHubRepositoryClientResult>;
 };
@@ -648,7 +650,14 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
   async function openRepositoryClient(input?: {
     connectionId?: string;
   }): Promise<GitHubRepositoryClientResult> {
-    const { accessToken, connection } = await getAccessToken(input);
+    // A NAMED connection uses only that connection's own credential and fails
+    // hard when it is unusable (the authorized-connection boundary), never the
+    // stored token. The stored-token fallback applies only when no connection
+    // is named, as on the actor-less `getAccessToken` road.
+    const named = input?.connectionId?.trim();
+    const { accessToken, connection } = named
+      ? await getAccessTokenForAuthorizedConnection({ connectionId: named })
+      : await getAccessToken();
     const settings = await getOAuthSettings();
     const selected = parseSelectedRepository(settings.selectedRepositoryFullName);
 

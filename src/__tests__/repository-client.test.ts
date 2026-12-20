@@ -64,7 +64,9 @@ function makeHost(options: { stored?: Record<string, unknown>; nangoToken?: stri
 
 type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
 
-function mockFetch(respond: (call: Call) => { status: number; body: unknown }) {
+type Answer = { status: number; body?: unknown; raw?: string; readError?: unknown };
+
+function mockFetch(respond: (call: Call) => Answer) {
   const calls: Call[] = [];
   globalThis.fetch = vi.fn(async (url: string, init: RequestInit = {}) => {
     const call: Call = {
@@ -74,11 +76,16 @@ function mockFetch(respond: (call: Call) => { status: number; body: unknown }) {
       body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
     };
     calls.push(call);
-    const { status, body } = respond(call);
+    const { status, body, raw, readError } = respond(call);
+    const text = async () => {
+      if (readError !== undefined) throw readError;
+      return raw ?? JSON.stringify(body);
+    };
     return {
       ok: status >= 200 && status < 300,
       status,
-      json: async () => body,
+      text,
+      json: async () => JSON.parse(await text()),
     } as Response;
   }) as never;
   return calls;
@@ -137,6 +144,28 @@ describe("openRepositoryClient on the registered provider", () => {
     await expect(createGitHubConnectionClient(ctx).openRepositoryClient()).rejects.toThrow(
       "GitHub is not connected.",
     );
+  });
+
+  it("a NAMED connection with an unusable bearer fails hard and never uses the stored token", async () => {
+    const { ctx } = makeHost({ stored: { personalAccessToken: "pat-token" }, nangoToken: null });
+    const calls = mockFetch(() => ({ status: 200, body: {} }));
+    const failure = await createGitHubConnectionClient(ctx)
+      .openRepositoryClient({ connectionId: "conn-1" })
+      .catch((err: unknown) => err);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe(
+      "Unable to load the access token for the authorized GitHub connection — reconnect GitHub.",
+    );
+    expect(JSON.stringify(failure)).not.toContain("pat-token");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("a NAMED connection without a saved record fails hard and never uses the stored token", async () => {
+    const { ctx } = makeHost({ stored: { personalAccessToken: "pat-token" } });
+    await expect(
+      createGitHubConnectionClient(ctx).openRepositoryClient({ connectionId: "conn-unknown" }),
+    ).rejects.toThrow("The authorized GitHub connection has no saved connection record");
   });
 });
 
@@ -211,5 +240,31 @@ describe("the repository client's REST members", () => {
     mockFetch(() => ({ status: 401, body: null }));
     const denied = await client.rest.repos.get(R).catch((err: unknown) => err);
     expect((denied as RepositoryRequestError).status).toBe(401);
+  });
+
+  it("rejects a 2xx whose body read times out, instead of answering empty data", async () => {
+    const timeout = new DOMException("The operation timed out.", "TimeoutError");
+    mockFetch(() => ({ status: 200, readError: timeout }));
+    const client = createRepositoryClient("t");
+    await expect(client.rest.git.getBlob({ ...R, file_sha: "456" })).rejects.toBe(timeout);
+  });
+
+  it("rejects a 2xx with a truncated, malformed or empty body", async () => {
+    const client = createRepositoryClient("t");
+    for (const raw of ['{"sha":"ab', "<html>not json</html>", ""]) {
+      mockFetch(() => ({ status: 200, raw }));
+      await expect(client.rest.git.getTree({ ...R, tree_sha: "123" }), raw).rejects.toThrow(
+        "but the body is not complete JSON",
+      );
+    }
+  });
+
+  it("answers data null only for a 204, which carries no body", async () => {
+    mockFetch(() => ({ status: 204, raw: "" }));
+    const client = createRepositoryClient("t");
+    await expect(client.rest.git.updateRef({ ...R, ref: "heads/main", sha: "c1" })).resolves.toEqual({
+      status: 204,
+      data: null,
+    });
   });
 });
