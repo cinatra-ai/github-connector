@@ -205,7 +205,7 @@ export type GitHubConnectionClient = {
    * here over this connector's own connection and credentials (see
    * `./repository-client`). The token is minted once and never leaves the
    * client. A named `connectionId` uses only that connection's credential and
-   * fails hard when it is unusable; without one, the primary connection and
+   * fails hard when it is unusable (an empty one included); without one, the primary connection and
    * then the stored token are used, as in `getAccessToken`. `repository` is the
    * stored repository selection, or null when none is stored. */
   openRepositoryClient(input?: { connectionId?: string }): Promise<GitHubRepositoryClientResult>;
@@ -653,10 +653,13 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
     // A NAMED connection uses only that connection's own credential and fails
     // hard when it is unusable (the authorized-connection boundary), never the
     // stored token. The stored-token fallback applies only when no connection
-    // is named, as on the actor-less `getAccessToken` road.
-    const named = input?.connectionId?.trim();
-    const { accessToken, connection } = named
-      ? await getAccessTokenForAuthorizedConnection({ connectionId: named })
+    // is named, as on the actor-less `getAccessToken` road. A connectionId
+    // that is given but empty or blank is a named connection that cannot be
+    // found: it fails hard (the authorized-connection road refuses it), it
+    // never falls through to the unnamed road.
+    const isNamed = input?.connectionId !== undefined && input?.connectionId !== null;
+    const { accessToken, connection } = isNamed
+      ? await getAccessTokenForAuthorizedConnection({ connectionId: input?.connectionId as string })
       : await getAccessToken();
     const settings = await getOAuthSettings();
     const selected = parseSelectedRepository(settings.selectedRepositoryFullName);

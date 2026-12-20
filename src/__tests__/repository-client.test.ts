@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { register } from "../register";
 import { _resetGitHubDepsForTests } from "../deps";
 import { createGitHubConnectionClient } from "../lib/github-connection-client";
-import { createRepositoryClient, RepositoryRequestError } from "../lib/repository-client";
+import { createRepositoryClient, RepositoryPathError, RepositoryRequestError } from "../lib/repository-client";
 
 type ProviderRecord = { packageName: string; impl: unknown };
 
@@ -161,6 +161,16 @@ describe("openRepositoryClient on the registered provider", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("an EMPTY or blank connectionId is refused as a named connection, never the unnamed road", async () => {
+    const { ctx } = makeHost({ stored: { personalAccessToken: "pat-token" } });
+    for (const connectionId of ["", "   "]) {
+      await expect(
+        createGitHubConnectionClient(ctx).openRepositoryClient({ connectionId }),
+        JSON.stringify(connectionId),
+      ).rejects.toThrow("getAccessTokenForAuthorizedConnection requires the already-authorized connectionId");
+    }
+  });
+
   it("a NAMED connection without a saved record fails hard and never uses the stored token", async () => {
     const { ctx } = makeHost({ stored: { personalAccessToken: "pat-token" } });
     await expect(
@@ -256,6 +266,69 @@ describe("the repository client's REST members", () => {
       await expect(client.rest.git.getTree({ ...R, tree_sha: "123" }), raw).rejects.toThrow(
         "but the body is not complete JSON",
       );
+    }
+  });
+
+  it("refuses traversal refs for getRef and updateRef before any request is sent", async () => {
+    const calls = mockFetch(() => ({ status: 200, body: {} }));
+    const client = createRepositoryClient("t");
+    const refs = [
+      "tags/../../../../../../user",
+      "heads/../../../../other/repo/git/refs/heads/main",
+      "../main",
+      "heads/./main",
+      "tags/",
+      "/tags/x",
+      "tags//x",
+      "..",
+      ".",
+      "",
+    ];
+    for (const ref of refs) {
+      await expect(client.rest.git.getRef({ ...R, ref }), ref).rejects.toBeInstanceOf(RepositoryPathError);
+      await expect(client.rest.git.updateRef({ ...R, ref, sha: "c1", force: true }), ref).rejects.toBeInstanceOf(
+        RepositoryPathError,
+      );
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("refuses an empty, '.' or '..' owner, repository, branch or sha before any request is sent", async () => {
+    const calls = mockFetch(() => ({ status: 200, body: {} }));
+    const client = createRepositoryClient("t");
+    for (const bad of ["", ".", ".."]) {
+      await expect(client.rest.repos.get({ owner: bad, repo: "skills" })).rejects.toBeInstanceOf(RepositoryPathError);
+      await expect(client.rest.repos.get({ owner: "octo", repo: bad })).rejects.toBeInstanceOf(RepositoryPathError);
+      await expect(client.rest.repos.getBranch({ ...R, branch: bad })).rejects.toBeInstanceOf(RepositoryPathError);
+      await expect(client.rest.git.getTag({ ...R, tag_sha: bad })).rejects.toBeInstanceOf(RepositoryPathError);
+      await expect(client.rest.git.getCommit({ ...R, commit_sha: bad })).rejects.toBeInstanceOf(RepositoryPathError);
+      await expect(client.rest.git.getTree({ ...R, tree_sha: bad })).rejects.toBeInstanceOf(RepositoryPathError);
+      await expect(client.rest.git.getBlob({ ...R, file_sha: bad })).rejects.toBeInstanceOf(RepositoryPathError);
+      await expect(
+        client.rest.git.createBlob({ owner: bad, repo: "skills", content: "x" }),
+      ).rejects.toBeInstanceOf(RepositoryPathError);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("encodes a '/', '\\' or '%' inside one owner, repository, branch or sha part, so it stays one segment", async () => {
+    const calls = mockFetch(() => ({ status: 200, body: {} }));
+    const client = createRepositoryClient("t");
+    await client.rest.repos.get({ owner: "../octo", repo: "skills/../../user" });
+    await client.rest.repos.getBranch({ ...R, branch: "../../../user" });
+    await client.rest.git.getCommit({ ...R, commit_sha: "..\\..\\user" });
+    await client.rest.git.getBlob({ ...R, file_sha: "%2e%2e" });
+    await client.rest.git.getRef({ ...R, ref: "tags/%2e%2e/x" });
+
+    expect(calls.map((c) => c.url)).toEqual([
+      "https://api.github.com/repos/..%2Focto/skills%2F..%2F..%2Fuser",
+      "https://api.github.com/repos/octo/skills/branches/..%2F..%2F..%2Fuser",
+      "https://api.github.com/repos/octo/skills/git/commits/..%5C..%5Cuser",
+      "https://api.github.com/repos/octo/skills/git/blobs/%252e%252e",
+      "https://api.github.com/repos/octo/skills/git/ref/tags/%252e%252e/x",
+    ]);
+    for (const call of calls) {
+      expect(new URL(call.url).pathname.startsWith("/repos/")).toBe(true);
     }
   });
 
