@@ -61,7 +61,9 @@
     ],
     "dependencies": [],
     "consumes": [],
-    "mcpPrimitivePrefixes": ["github_"]
+    "mcpPrimitivePrefixes": ["github_"],
+    "connectionKeys": ["github"],
+    "uiSurface": "bundled-react"
   },
   "scripts": {
     "lint": "eslint . --no-inline-config"
