@@ -63,6 +63,9 @@
     "consumes": [],
     "mcpPrimitivePrefixes": ["github_"],
     "connectionKeys": ["github"],
+    "secretSettingsFields": {
+      "github_oauth": ["personalAccessToken"]
+    },
     "uiSurface": "bundled-react"
   },
   "scripts": {
