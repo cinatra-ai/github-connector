@@ -4,7 +4,7 @@ Connect a GitHub repository to Cinatra so your agents and workflows can read fro
 
 **Install.** The connector is a Cinatra extension; install it from the Cinatra marketplace or add `@cinatra-ai/github-connector` as a peer-resolved extension in your Cinatra host configuration.
 
-**Configure.** Open **Settings → GitHub** in the Cinatra UI. Paste your GitHub OAuth app's Client ID and Client Secret (the callback URL is pre-filled for you), save, then click **Connect GitHub**. Once the OAuth flow completes, choose the repository Cinatra should use and save the selection. The connection status badge turns green when both the OAuth credentials and a repository selection are in place.
+**Configure.** Open **Settings → GitHub** in the Cinatra UI. Paste your GitHub OAuth app's Client ID and Client Secret (the callback URL is pre-filled for you), save, then click **Connect GitHub**. Once the OAuth flow completes, choose the repository Cinatra should use and save the selection. The connection status badge turns green when both the OAuth credentials and a repository selection are in place. The manifest declares `personalAccessToken` as secret in the `github_oauth` settings row.
 
 **Develop.** The connector exports a `register(ctx)` server entry (`./register`) that ships its own GitHub connection client and registers it as the `@cinatra-ai/host:github-connection` capability — the Cinatra core ships no GitHub client code. UI surfaces are exported from `./settings-page` and `./setup-page`. Run the host's lint step (`lint` script) to validate the extension before publishing.
 
