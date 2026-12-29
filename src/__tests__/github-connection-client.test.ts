@@ -460,6 +460,9 @@ describe("github-connection-client — relocated behavior pins", () => {
     });
 
     for (const empty of [null, "   "]) {
+      // A stored token before each case, so no case lives from the one before.
+      client.savePersonalAccessToken("ghp_pat");
+      expect(config.rows.get("github_oauth")).toMatchObject({ personalAccessToken: "ghp_pat" });
       client.savePersonalAccessToken(empty);
       expect(config.rows.get("github_oauth"), "removing the token writes null").toStrictEqual({
         redirectUri: "https://keep.example",
