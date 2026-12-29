@@ -33,6 +33,13 @@ const config = {
 };
 
 const outside = vi.fn(async () => meanwhile?.());
+const getNangoConnection = vi.fn(async () => ({ credentials: { type: "OAUTH2", access_token: "made-up" } }));
+const getNangoOAuth2IntegrationCredentials = vi.fn(async () => null);
+const removeNangoConnectionRecord = vi.fn(async () => undefined);
+const askGitHub = vi.fn(async () => {
+  meanwhile?.();
+  return { ok: true, json: async () => [REPOSITORY] };
+});
 
 function client(settings: unknown = config) {
   const connection = { connectorKey: "github", connectionId: "conn-1", providerConfigKey: "cinatra-github" };
@@ -44,10 +51,10 @@ function client(settings: unknown = config) {
       listSavedNangoConnections: () => [connection],
       getPrimarySavedNangoConnection: () => connection,
       ensureNangoIntegration: outside,
-      getNangoConnection: async () => ({ credentials: { type: "OAUTH2", access_token: "made-up" } }),
-      getNangoOAuth2IntegrationCredentials: async () => null,
+      getNangoConnection,
+      getNangoOAuth2IntegrationCredentials,
       deleteNangoConnection: outside,
-      removeNangoConnectionRecord: async () => undefined,
+      removeNangoConnectionRecord,
       providerConfigKeys: { github: "cinatra-github" },
     },
   };
@@ -74,11 +81,8 @@ beforeEach(() => {
   meanwhile = () => {
     stored = { ...NEWER };
   };
-  outside.mockClear();
-  vi.stubGlobal("fetch", async () => {
-    meanwhile?.();
-    return { ok: true, json: async () => [REPOSITORY] };
-  });
+  vi.clearAllMocks();
+  vi.stubGlobal("fetch", askGitHub);
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -116,6 +120,10 @@ describe("saving one GitHub setting", () => {
     expect(() => older.savePersonalAccessToken("made-up-third")).toThrow("not saved");
     await expect(older.disconnect()).rejects.toThrow("not saved");
     expect(outside).not.toHaveBeenCalled();
+    expect(getNangoConnection).not.toHaveBeenCalled();
+    expect(getNangoOAuth2IntegrationCredentials).not.toHaveBeenCalled();
+    expect(removeNangoConnectionRecord).not.toHaveBeenCalled();
+    expect(askGitHub).not.toHaveBeenCalled();
     expect(stored).toBe(before);
   });
 });
