@@ -444,6 +444,7 @@ describe("github-connection-client — relocated behavior pins", () => {
     });
   });
 
+  // red-first-expect: removing the token writes null
   it("savePersonalAccessToken: trims, stores, and clears the PAT in the same row", () => {
     const config = makeConnectorConfig({ github_oauth: { redirectUri: "https://keep.example" } });
     const { ctx } = makeCtx({
@@ -458,10 +459,35 @@ describe("github-connection-client — relocated behavior pins", () => {
       personalAccessToken: "ghp_pat",
     });
 
-    client.savePersonalAccessToken(null);
-    expect(config.rows.get("github_oauth")).toEqual({
+    for (const empty of [null, "   "]) {
+      client.savePersonalAccessToken(empty);
+      expect(config.rows.get("github_oauth"), "removing the token writes null").toStrictEqual({
+        redirectUri: "https://keep.example",
+        personalAccessToken: null,
+      });
+    }
+  });
+});
+
+describe("disconnect and the stored token", () => {
+  // red-first-expect: disconnect writes null for the token
+  it("disconnect writes null for the token", async () => {
+    const config = makeConnectorConfig({
+      github_oauth: { redirectUri: "https://keep.example", personalAccessToken: "dummy" },
+    });
+    const { ctx } = makeCtx({
+      "@cinatra-ai/host:connector-config": config.impl,
+      "nango-system": makeNango({
+        deleteNangoConnection: vi.fn(async () => undefined),
+        removeNangoConnectionRecord: vi.fn(async () => undefined),
+      }),
+    });
+
+    await createGitHubConnectionClient(ctx).disconnect();
+
+    expect(config.rows.get("github_oauth"), "disconnect writes null for the token").toMatchObject({
       redirectUri: "https://keep.example",
-      personalAccessToken: undefined,
+      personalAccessToken: null,
     });
   });
 });
