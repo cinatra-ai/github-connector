@@ -108,12 +108,14 @@ const GITHUB_SETTINGS_CONNECTOR_ID = "github_oauth";
 // Lazy host-capability resolution (fail-loud on a missing capability).
 // ---------------------------------------------------------------------------
 
-/** The generic host connector-config KV service (read/write members only —
- * this client never deletes its row). Local structural shape so the module
- * compiles against any host SDK it can meet during skew. */
+/** The generic host connector-config KV service (this client never deletes its
+ * row). `update` applies a change to the row as it is stored at that moment and
+ * may run it more than once, so a change only computes. Without `update` a save
+ * fails. Local structural shape so the module compiles against any host SDK it
+ * can meet during skew. */
 type HostConnectorConfigShape = {
   read<T>(connectorId: string, fallback: T): T;
-  write(connectorId: string, value: unknown): void;
+  update?(connectorId: string, change: (stored: Record<string, unknown>) => Record<string, unknown>): void;
 };
 
 /** The subset of the connector-authored `nango-system` surface this client
@@ -232,8 +234,18 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
     return connectorConfig().read<GitHubStoredSettings>(GITHUB_SETTINGS_CONNECTOR_ID, {});
   }
 
-  function writeStoredSettings(value: GitHubStoredSettings) {
-    connectorConfig().write(GITHUB_SETTINGS_CONNECTOR_ID, value);
+  /** Answers how to set some settings on the row as it is stored at that moment;
+   * the settings beside them stay. A save that calls GitHub or Nango takes this
+   * first, so a host without `update` refuses it at once. */
+  function settingsChanger() {
+    const config = connectorConfig();
+    if (typeof config.update !== "function") {
+      throw new Error(
+        "The GitHub settings were not saved: this version of Cinatra cannot change one setting. Update Cinatra.",
+      );
+    }
+    return (changed: GitHubStoredSettings) =>
+      config.update?.(GITHUB_SETTINGS_CONNECTOR_ID, (stored) => ({ ...stored, ...changed }));
   }
 
   function parseSelectedRepository(value: string | undefined) {
@@ -370,6 +382,7 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
     clientId?: string;
     clientSecret?: string;
   }): Promise<GitHubOAuthSettings> {
+    const changeSettings = settingsChanger();
     const current = await getOAuthSettings();
     const nextSettings: GitHubOAuthSettings = {
       clientId: input.clientId?.trim() || current.clientId,
@@ -379,11 +392,7 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
     };
 
     await ensureGitHubIntegration(nextSettings);
-    writeStoredSettings({
-      redirectUri: nextSettings.redirectUri,
-      selectedRepositoryFullName: current.selectedRepositoryFullName,
-      selectedRepositoryUrl: current.selectedRepositoryUrl,
-    });
+    changeSettings({ redirectUri: nextSettings.redirectUri });
 
     return nextSettings;
   }
@@ -583,17 +592,13 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
   }
 
   function savePersonalAccessToken(pat: string | null) {
-    const current = readStoredSettings();
-    writeStoredSettings({
-      ...current,
-      personalAccessToken: pat?.trim() || null,
-    });
+    settingsChanger()({ personalAccessToken: pat?.trim() || null });
   }
 
   async function saveRepositorySelection(input: {
     repositoryFullName?: string;
   }): Promise<GitHubRepositoryOption> {
-    const current = await getOAuthSettings();
+    const changeSettings = settingsChanger();
     const parsedRepository = parseSelectedRepository(input.repositoryFullName);
 
     if (!parsedRepository) {
@@ -608,8 +613,7 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
       throw new Error("The selected GitHub repository is not available through the current connection.");
     }
 
-    writeStoredSettings({
-      redirectUri: current.redirectUri,
+    changeSettings({
       selectedRepositoryFullName: selectedRepository.fullName,
       selectedRepositoryUrl: selectedRepository.url,
     });
@@ -618,6 +622,7 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
   }
 
   async function disconnect(input?: { connectionId?: string }): Promise<void> {
+    const changeSettings = settingsChanger();
     const savedConnection = resolveSavedGitHubConnection(input?.connectionId);
     if (savedConnection) {
       // Delete at Nango FIRST (the authoritative credential scrub), then drop
@@ -639,9 +644,7 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
     // authenticating after "Disconnect". The OAuth-app client id/secret live in
     // the Nango integration (not this store) and are intentionally kept so a
     // later reconnect does not require re-entering them.
-    const current = readStoredSettings();
-    writeStoredSettings({
-      redirectUri: current.redirectUri,
+    changeSettings({
       personalAccessToken: null,
       selectedRepositoryFullName: undefined,
       selectedRepositoryUrl: undefined,

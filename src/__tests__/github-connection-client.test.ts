@@ -40,7 +40,7 @@ function makeCtx(impls: Record<string, unknown>) {
   return { ctx, registered };
 }
 
-/** In-memory `@cinatra-ai/host:connector-config` twin (same read/write shape). */
+/** In-memory `@cinatra-ai/host:connector-config` twin (same read/update shape). */
 function makeConnectorConfig(initial: Record<string, unknown> = {}) {
   const rows = new Map<string, unknown>(Object.entries(initial));
   return {
@@ -48,8 +48,8 @@ function makeConnectorConfig(initial: Record<string, unknown> = {}) {
     impl: {
       read: <T,>(connectorId: string, fallback: T): T =>
         (rows.has(connectorId) ? (rows.get(connectorId) as T) : fallback),
-      write: (connectorId: string, value: unknown) => {
-        rows.set(connectorId, value);
+      update: (connectorId: string, change: (stored: Record<string, unknown>) => Record<string, unknown>) => {
+        rows.set(connectorId, change({ ...(rows.get(connectorId) as Record<string, unknown> | undefined) }));
       },
     },
   };

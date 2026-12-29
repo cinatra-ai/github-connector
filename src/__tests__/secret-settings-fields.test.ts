@@ -18,8 +18,8 @@ describe("GitHub secret settings fields", () => {
     const impl = {
       read: <T,>(connectorId: string, fallback: T): T =>
         rows.has(connectorId) ? (rows.get(connectorId) as T) : fallback,
-      write: (connectorId: string, value: unknown) => {
-        rows.set(connectorId, value);
+      update: (connectorId: string, change: (stored: Record<string, unknown>) => Record<string, unknown>) => {
+        rows.set(connectorId, change({}));
       },
     };
     const ctx = {

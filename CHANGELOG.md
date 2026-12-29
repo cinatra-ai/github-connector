@@ -3,6 +3,10 @@
 All notable changes to this project are documented here, derived from the
 project's merged pull request and release-tag history.
 
+## Unreleased
+
+- Fixed: a save of one setting keeps the settings beside it as they are stored at that moment. This needs a Cinatra version whose settings service has `update`.
+
 ## v0.1.3 — 2026-07-07
 
 Pairs with Cinatra 0.1.7, which removes the core GitHub client.

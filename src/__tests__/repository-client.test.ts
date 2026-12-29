@@ -35,7 +35,6 @@ function makeHost(options: { stored?: Record<string, unknown>; nangoToken?: stri
   const impls: Record<string, unknown> = {
     "@cinatra-ai/host:connector-config": {
       read: <T,>(id: string, fallback: T): T => (rows.has(id) ? (rows.get(id) as T) : fallback),
-      write: (id: string, value: unknown) => rows.set(id, value),
     },
     "nango-system": {
       isNangoConfigured: () => true,
