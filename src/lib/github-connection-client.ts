@@ -57,7 +57,8 @@ type GitHubStoredSettings = {
   redirectUri?: string;
   selectedRepositoryFullName?: string;
   selectedRepositoryUrl?: string;
-  personalAccessToken?: string;
+  /** null removes the stored value; a blank or missing one keeps it. */
+  personalAccessToken?: string | null;
 };
 
 export type GitHubOAuthSettings = {
@@ -585,7 +586,7 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
     const current = readStoredSettings();
     writeStoredSettings({
       ...current,
-      personalAccessToken: pat?.trim() || undefined,
+      personalAccessToken: pat?.trim() || null,
     });
   }
 
@@ -641,7 +642,7 @@ export function createGitHubConnectionClient(ctx: ExtensionHostContext): GitHubC
     const current = readStoredSettings();
     writeStoredSettings({
       redirectUri: current.redirectUri,
-      personalAccessToken: undefined,
+      personalAccessToken: null,
       selectedRepositoryFullName: undefined,
       selectedRepositoryUrl: undefined,
     });
