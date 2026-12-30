@@ -5,6 +5,7 @@ project's merged pull request and release-tag history.
 
 ## Unreleased
 
+- Changed: the settings form does not carry the saved client secret. An empty field keeps it, as before.
 - Fixed: a save of one setting keeps the settings beside it as they are stored at that moment. This needs a Cinatra version whose settings service has `update`.
 
 ## v0.1.3 — 2026-07-07
