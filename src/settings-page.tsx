@@ -157,7 +157,7 @@ export async function GitHubSettingsPage({ searchParams, ctx }: GitHubSettingsPa
                     </Label>
                     <Label className="grid gap-1.5 text-sm font-medium text-foreground">
                       Client secret
-                      <Input name="clientSecret" type="password" defaultValue={settings?.clientSecret ?? ""} autoComplete="off" />
+                      <Input name="clientSecret" type="password" autoComplete="off" />
                       <span className="text-xs font-normal text-muted-foreground">
                         The OAuth app&apos;s Client secret. Leave blank to keep the current saved value.
                       </span>
